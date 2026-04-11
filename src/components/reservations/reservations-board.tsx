@@ -2,7 +2,7 @@
 
 import { type ComponentType, startTransition, useEffect, useMemo, useOptimistic, useState } from "react";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, BadgeCheck, Ban, CalendarRange, LogOut, Pencil, RotateCcw, Search, UserX, Users, X } from "lucide-react";
+import { AlertTriangle, BadgeCheck, Ban, CalendarRange, Crown, LogOut, Pencil, RotateCcw, Search, ShieldAlert, UserX, Users, X } from "lucide-react";
 import { toast } from "sonner";
 
 import { CreateReservationSheet } from "@/components/forms/create-reservation-sheet";
@@ -45,6 +45,7 @@ import {
 } from "@/components/ui/table";
 import {
   type DepositStatus,
+  type Guest,
   type ReservationAuditEvent,
   type ReservationRow,
   type ReservationStatus,
@@ -136,10 +137,13 @@ function reservationReducer(rows: ReservationRow[], update: OptimisticUpdate): R
 // Props
 // ---------------------------------------------------------------------------
 
+type GuestBasic = Pick<Guest, "id" | "fullName" | "phone" | "isVip" | "isBlacklisted">;
+
 type ReservationsBoardProps = {
   rows: ReservationRow[];
   rooms: Array<{ status: RoomStatus; isActive: boolean; roomTypeId: string }>;
   roomTypes: RoomType[];
+  guests: GuestBasic[];
   checkOutsToday: number;
   reservationAudits: Array<{ reservationId: string; events: ReservationAuditEvent[] }>;
   createReservationAction: (formData: FormData) => void | Promise<void>;
@@ -173,6 +177,7 @@ export function ReservationsBoard({
   rows,
   rooms,
   roomTypes,
+  guests,
   checkOutsToday,
   reservationAudits,
   createReservationAction,
@@ -446,6 +451,7 @@ export function ReservationsBoard({
           operationalRoomCount={capacity.operationalRooms}
           roomTypes={roomTypes}
           rooms={rooms}
+          guests={guests}
         />
       </div>
 
@@ -580,7 +586,11 @@ export function ReservationsBoard({
                         <div className="flex items-center gap-2.5">
                           <GuestAvatar name={row.guest.fullName} />
                           <div>
-                            <p className="font-medium leading-tight">{row.guest.fullName}</p>
+                            <div className="flex items-center gap-1.5 leading-tight">
+                              <p className="font-medium">{row.guest.fullName}</p>
+                              {row.guest.isVip && <Crown className="size-3 text-amber-500 shrink-0" />}
+                              {row.guest.isBlacklisted && <ShieldAlert className="size-3 text-destructive shrink-0" />}
+                            </div>
                             <p className="text-xs text-muted-foreground">{row.guest.phone ?? "No phone"}</p>
                           </div>
                         </div>
@@ -626,6 +636,7 @@ export function ReservationsBoard({
                                     operationalRoomCount={capacity.operationalRooms}
                                     roomTypes={roomTypes}
                                     rooms={rooms}
+                                    guests={guests}
                                     initialValues={{
                                       reservationId: row.reservation.id,
                                       guestName: row.guest.fullName,
@@ -759,6 +770,12 @@ export function ReservationsBoard({
 
               <div className="space-y-4 px-4 pb-6">
                 <DetailBlock label="Phone" value={selectedRow.guest.phone ?? "Not provided"} />
+                {(selectedRow.guest.idType || selectedRow.guest.idNumber) && (
+                  <DetailBlock
+                    label="ID"
+                    value={[selectedRow.guest.idType, selectedRow.guest.idNumber].filter(Boolean).join(" — ")}
+                  />
+                )}
                 <DetailBlock label="Source" value={titleFromStatus(selectedRow.reservation.source)} />
                 <DetailBlock label="Stay" value={`${selectedRow.reservation.checkInDate} to ${selectedRow.reservation.checkOutDate}`} />
                 <DetailBlock label="Guests" value={`${selectedRow.reservation.adults} adult(s), ${selectedRow.reservation.children} child(ren)`} />
@@ -895,18 +912,18 @@ function nightCount(checkIn: string, checkOut: string): number {
 
 function statusBadgeClass(status: ReservationStatus): string {
   switch (status) {
-    case "confirmed":   return "border-emerald-200 bg-emerald-50 text-emerald-700";
-    case "checked_in":  return "border-blue-200 bg-blue-50 text-blue-700";
-    case "checked_out": return "border-zinc-200 bg-zinc-50 text-zinc-600";
-    case "cancelled":   return "border-zinc-200 bg-zinc-50 text-zinc-500";
-    case "no_show":     return "border-red-200 bg-red-50 text-red-700";
+    case "confirmed":   return "border-emerald-600 bg-emerald-600 text-white";
+    case "checked_in":  return "border-blue-600 bg-blue-600 text-white";
+    case "checked_out": return "border-zinc-500 bg-zinc-500 text-white";
+    case "cancelled":   return "border-zinc-400 bg-zinc-400 text-white";
+    case "no_show":     return "border-red-600 bg-red-600 text-white";
   }
 }
 
 function depositBadgeClass(depositStatus: string): string {
   return depositStatus === "paid"
-    ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-    : "border-amber-200 bg-amber-50 text-amber-700";
+    ? "border-emerald-600 bg-emerald-600 text-white"
+    : "border-amber-500 bg-amber-500 text-white";
 }
 
 function DetailBlock({ label, value }: { label: string; value: string }) {

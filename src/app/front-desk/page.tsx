@@ -12,6 +12,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { Crown, ShieldAlert } from "lucide-react";
 import { getPmsRepository } from "@/lib/pms";
 import { formatInr } from "@/lib/pms/format";
 
@@ -70,7 +71,11 @@ export default async function FrontDeskPage() {
                     return (
                       <TableRow key={row.reservation.id}>
                         <TableCell>
-                          <p className="font-medium">{row.guest.fullName}</p>
+                          <div className="flex items-center gap-1.5">
+                            <p className="font-medium">{row.guest.fullName}</p>
+                            {row.guest.isVip && <Crown className="size-3.5 text-amber-500 shrink-0" />}
+                            {row.guest.isBlacklisted && <ShieldAlert className="size-3.5 text-destructive shrink-0" />}
+                          </div>
                           <p className="text-xs text-muted-foreground">{row.guest.phone ?? "No phone"}</p>
                         </TableCell>
                         <TableCell className="text-sm">
@@ -84,8 +89,8 @@ export default async function FrontDeskPage() {
                             variant="outline"
                             className={
                               row.reservation.depositStatus === "paid"
-                                ? "border-emerald-300 bg-emerald-50 text-emerald-700"
-                                : "border-amber-300 bg-amber-50 text-amber-700"
+                                ? "border-emerald-600 bg-emerald-600 text-white"
+                                : "border-amber-500 bg-amber-500 text-white"
                             }
                           >
                             {row.reservation.depositStatus === "paid" ? "Paid" : "Pending"}
@@ -138,7 +143,13 @@ export default async function FrontDeskPage() {
                 ) : (
                   inHouse.map((row) => (
                     <TableRow key={row.reservation.id}>
-                      <TableCell>{row.guest.fullName}</TableCell>
+                      <TableCell>
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-medium">{row.guest.fullName}</span>
+                          {row.guest.isVip && <Crown className="size-3.5 text-amber-500 shrink-0" />}
+                          {row.guest.isBlacklisted && <ShieldAlert className="size-3.5 text-destructive shrink-0" />}
+                        </div>
+                      </TableCell>
                       <TableCell>
                         {row.room
                           ? <span>{row.room.roomNumber} <span className="text-xs text-muted-foreground">({(row.room as any).roomType?.name ?? ""})</span></span>
@@ -149,7 +160,7 @@ export default async function FrontDeskPage() {
                         {row.reservation.keyCardsIssued}
                       </TableCell>
                       <TableCell>
-                        <Badge variant="outline" className="border-blue-300 bg-blue-50 text-blue-700">
+                        <Badge variant="outline" className="border-blue-600 bg-blue-600 text-white">
                           Checked In
                         </Badge>
                       </TableCell>

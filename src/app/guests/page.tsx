@@ -1,6 +1,6 @@
 import { AppShell } from "@/components/layout/app-shell";
 import { GuestCrmBoard } from "@/components/guests/guest-crm-board";
-import { flagGuestAction, updateGuestAction } from "@/app/actions/pms-actions";
+import { flagGuestAction, mergeGuestsAction, updateGuestAction } from "@/app/actions/pms-actions";
 import { getPmsRepository } from "@/lib/pms";
 
 export const dynamic = "force-dynamic";
@@ -15,6 +15,7 @@ export default async function GuestsPage() {
         profiles={profiles}
         updateGuestAction={updateGuestAction}
         flagGuestAction={flagGuestAction}
+        mergeGuestsAction={mergeGuestsAction}
       />
     </AppShell>
   );

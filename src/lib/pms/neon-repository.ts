@@ -83,6 +83,7 @@ function mapGuest(row: typeof schema.guests.$inferSelect): Guest {
     fullName: row.fullName,
     phone: row.phone ?? undefined,
     email: row.email ?? undefined,
+    nationality: row.nationality ?? undefined,
     idType: row.idType ?? undefined,
     idNumber: row.idNumber ?? undefined,
     isVip: row.isVip,
@@ -307,6 +308,12 @@ export class NeonPmsRepository implements PmsRepository {
         })
         .returning();
       guest = inserted;
+    } else {
+      // Update name in case it changed since last stay
+      await db
+        .update(schema.guests)
+        .set({ fullName: input.guestName, updatedAt: new Date() })
+        .where(and(eq(schema.guests.id, guest.id), eq(schema.guests.hotelId, this.hotelId)));
     }
 
     const [reservation] = await db
@@ -1039,6 +1046,27 @@ export class NeonPmsRepository implements PmsRepository {
     };
   }
 
+  async getReceiptData(paymentId: string): Promise<import("@/lib/pms/types").ReceiptData | null> {
+    const db = getDb();
+    const row = await db.query.payments.findFirst({
+      where: and(eq(schema.payments.id, paymentId), eq(schema.payments.hotelId, this.hotelId)),
+      with: {
+        folio: {
+          with: {
+            reservation: { with: { guest: true } },
+          },
+        },
+      },
+    });
+    if (!row) return null;
+    return {
+      payment: mapPayment(row),
+      folio: mapFolio(row.folio),
+      reservation: mapReservation(row.folio.reservation),
+      guest: mapGuest(row.folio.reservation.guest),
+    };
+  }
+
   async listGuestProfiles(): Promise<GuestProfile[]> {
     const db = getDb();
     const today = dateOnly(new Date());
@@ -1094,6 +1122,7 @@ export class NeonPmsRepository implements PmsRepository {
         source: r.source,
         depositStatus: r.depositStatus as DepositStatus,
         amountPaid: r.folios[0] ? Number(r.folios[0].amountPaid) : 0,
+        balanceDue: r.folios[0] ? Number(r.folios[0].balanceDue) : 0,
       }));
 
       return {
@@ -1117,6 +1146,7 @@ export class NeonPmsRepository implements PmsRepository {
         fullName: input.fullName,
         phone: input.phone ?? null,
         email: input.email ?? null,
+        nationality: input.nationality ?? null,
         idType: input.idType ?? null,
         idNumber: input.idNumber ?? null,
         notes: input.notes ?? null,
@@ -1356,5 +1386,31 @@ export class NeonPmsRepository implements PmsRepository {
         updatedAt: new Date(),
       })
       .where(and(eq(schema.rooms.id, roomId), eq(schema.rooms.hotelId, this.hotelId)));
+  }
+
+  async mergeGuests(targetGuestId: string, sourceGuestId: string): Promise<void> {
+    if (targetGuestId === sourceGuestId) return;
+    const db = getDb();
+    await db.transaction(async (tx) => {
+      // Reassign all reservations from source → target (hotelId guard prevents cross-hotel mutations)
+      await tx
+        .update(schema.reservations)
+        .set({ guestId: targetGuestId, updatedAt: new Date() })
+        .where(
+          and(
+            eq(schema.reservations.guestId, sourceGuestId),
+            eq(schema.reservations.hotelId, this.hotelId),
+          ),
+        );
+      // Delete source guest — safe now that no reservations reference it
+      await tx
+        .delete(schema.guests)
+        .where(
+          and(
+            eq(schema.guests.id, sourceGuestId),
+            eq(schema.guests.hotelId, this.hotelId),
+          ),
+        );
+    });
   }
 }

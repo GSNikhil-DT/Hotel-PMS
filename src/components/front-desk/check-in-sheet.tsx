@@ -1,7 +1,7 @@
 "use client";
 
 import { useActionState, useEffect, useRef, useState } from "react";
-import { PlusIcon, Trash2Icon, AlertTriangleIcon, CheckCircle2Icon, IdCardIcon } from "lucide-react";
+import { PlusIcon, Trash2Icon, AlertTriangleIcon, CheckCircle2Icon, IdCardIcon, CrownIcon, ShieldAlertIcon } from "lucide-react";
 import { toast } from "sonner";
 
 import { checkInReservationAction } from "@/app/actions/pms-actions";
@@ -99,7 +99,14 @@ export function CheckInSheet({ reservation, guest, roomType, folio, availableRoo
       <SheetTrigger render={<Button size="sm">Check In</Button>} />
       <SheetContent side="right" className="sm:max-w-md w-full flex flex-col gap-0 p-0">
         <SheetHeader className="px-5 pt-5 pb-4 border-b">
-          <SheetTitle className="text-base font-semibold">Check In — {guest.fullName}</SheetTitle>
+          <div className="flex items-center gap-2 flex-wrap">
+            <SheetTitle className="text-base font-semibold">Check In — {guest.fullName}</SheetTitle>
+            {guest.isVip && (
+              <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-500 text-white border border-amber-500">
+                <CrownIcon className="size-3" /> VIP
+              </span>
+            )}
+          </div>
           <SheetDescription className="text-xs">
             {reservation.checkInDate} → {reservation.checkOutDate} · {nights} night{nights !== 1 ? "s" : ""}
             {roomType ? ` · ${roomType.name}` : ""}
@@ -113,6 +120,19 @@ export function CheckInSheet({ reservation, guest, roomType, folio, availableRoo
           <input type="hidden" name="accompanyingGuests" value={accompanyingJson} />
 
           <div className="flex flex-col gap-5 px-5 py-5 flex-1 overflow-y-auto">
+
+            {/* Blacklist warning — must be the first thing staff see */}
+            {guest.isBlacklisted && (
+              <div className="flex items-start gap-3 rounded-lg border border-red-300 bg-red-50 px-4 py-3">
+                <ShieldAlertIcon className="size-5 text-red-600 shrink-0 mt-0.5" />
+                <div>
+                  <p className="text-sm font-semibold text-red-700">Blacklisted Guest</p>
+                  <p className="text-xs text-red-600 mt-0.5">
+                    This guest is on the hotel blacklist. Do not proceed with check-in without manager approval.
+                  </p>
+                </div>
+              </div>
+            )}
 
             {/* Bill summary */}
             {folio && (
@@ -204,7 +224,7 @@ export function CheckInSheet({ reservation, guest, roomType, folio, availableRoo
                   Primary Guest ID
                 </label>
                 {hasId && (
-                  <Badge variant="outline" className="text-emerald-600 border-emerald-300 bg-emerald-50 text-[10px] gap-1">
+                  <Badge variant="outline" className="border-emerald-600 bg-emerald-600 text-white text-[10px] gap-1">
                     <CheckCircle2Icon className="size-3" /> On file
                   </Badge>
                 )}

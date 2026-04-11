@@ -44,6 +44,7 @@ export type Guest = {
   fullName: string;
   phone?: string;
   email?: string;
+  nationality?: string;
   idType?: string;
   idNumber?: string;
   isVip: boolean;
@@ -62,6 +63,7 @@ export type GuestReservationSummary = {
   source: string;
   depositStatus: DepositStatus;
   amountPaid: number;
+  balanceDue: number;
 };
 
 export type GuestProfile = {
@@ -80,6 +82,7 @@ export type UpdateGuestInput = {
   fullName: string;
   phone?: string;
   email?: string;
+  nationality?: string;
   idType?: string;
   idNumber?: string;
   notes?: string;
@@ -178,6 +181,13 @@ export type FolioRow = {
   charges: FolioCharge[];
 };
 
+export type ReceiptData = {
+  payment: Payment;
+  folio: Folio;
+  reservation: Reservation;
+  guest: Guest;
+};
+
 export type DashboardSnapshot = {
   occupancyPercent: number;
   checkInsToday: number;
@@ -229,12 +239,14 @@ export type PmsRepository = {
   markRoomAsCleaned(roomId: string): void | Promise<void>;
   listFolios(): FolioRow[] | Promise<FolioRow[]>;
   getInvoiceData(folioId: string): FolioRow | null | Promise<FolioRow | null>;
+  getReceiptData(paymentId: string): ReceiptData | null | Promise<ReceiptData | null>;
   collectPayment(folioId: string, amount: number, method: PaymentMethod, reference?: string): void | Promise<void>;
   addFolioCharge(folioId: string, description: string, amount: number): void | Promise<void>;
   checkOutOnCredit(reservationId: string, creditNote: string): void | Promise<void>;
   listGuestProfiles(): GuestProfile[] | Promise<GuestProfile[]>;
   updateGuest(input: UpdateGuestInput): void | Promise<void>;
   flagGuest(guestId: string, flag: GuestFlag, value: boolean): void | Promise<void>;
+  mergeGuests(targetGuestId: string, sourceGuestId: string): void | Promise<void>;
   listRoomTypes(): RoomType[] | Promise<RoomType[]>;
   createRoomType(input: { name: string; baseRate: number; maxOccupancy: number }): RoomType | Promise<RoomType>;
   updateRoomType(input: { roomTypeId: string; name: string; baseRate: number; maxOccupancy: number }): void | Promise<void>;

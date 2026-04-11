@@ -383,15 +383,25 @@ export class MockPmsRepository implements PmsRepository {
       throw new Error(`Capacity exceeded by ${gap} room(s) for these dates.`);
     }
 
-    const guest: Guest = {
-      id: makeId("g"),
-      fullName: input.guestName,
-      phone: input.phone,
-      isVip: false,
-      isBlacklisted: false,
-    };
+    // Reuse existing guest if phone matches, otherwise create a new one
+    const existingGuest = input.phone?.trim()
+      ? guests.find((g) => g.phone?.trim() === input.phone!.trim())
+      : undefined;
 
-    guests.push(guest);
+    let guest: Guest;
+    if (existingGuest) {
+      existingGuest.fullName = input.guestName;
+      guest = existingGuest;
+    } else {
+      guest = {
+        id: makeId("g"),
+        fullName: input.guestName,
+        phone: input.phone,
+        isVip: false,
+        isBlacklisted: false,
+      };
+      guests.push(guest);
+    }
 
     const resolvedRoomTypeId = input.roomTypeId ?? roomTypes[0]?.id;
     const now = new Date().toISOString();
@@ -702,6 +712,18 @@ export class MockPmsRepository implements PmsRepository {
     };
   }
 
+  getReceiptData(paymentId: string): import("@/lib/pms/types").ReceiptData | null {
+    const payment = payments.find((p) => p.id === paymentId);
+    if (!payment) return null;
+    const folio = folios.find((f) => f.id === payment.folioId);
+    if (!folio) return null;
+    const reservation = reservations.find((r) => r.id === folio.reservationId);
+    if (!reservation) return null;
+    const guest = guests.find((g) => g.id === reservation.guestId);
+    if (!guest) return null;
+    return { payment, folio, reservation, guest };
+  }
+
   addFolioCharge(folioId: string, description: string, amount: number): void {
     const folio = folios.find((f) => f.id === folioId);
     if (!folio || amount <= 0) return;
@@ -785,6 +807,7 @@ export class MockPmsRepository implements PmsRepository {
           source: r.source,
           depositStatus: r.depositStatus,
           amountPaid: folio ? folio.amountPaid : 0,
+          balanceDue: folio ? folio.balanceDue : 0,
         };
       });
 
@@ -807,6 +830,7 @@ export class MockPmsRepository implements PmsRepository {
     guest.fullName = input.fullName;
     guest.phone = input.phone;
     guest.email = input.email;
+    guest.nationality = input.nationality;
     guest.idType = input.idType;
     guest.idNumber = input.idNumber;
     guest.notes = input.notes;
@@ -904,5 +928,20 @@ export class MockPmsRepository implements PmsRepository {
     room.isActive = isActive;
     room.status = isActive ? "available" : "out_of_service";
     room.outOfServiceReason = isActive ? undefined : reason;
+  }
+
+  mergeGuests(targetGuestId: string, sourceGuestId: string): void {
+    if (targetGuestId === sourceGuestId) return;
+    const target = guests.find((g) => g.id === targetGuestId);
+    const sourceIdx = guests.findIndex((g) => g.id === sourceGuestId);
+    if (!target || sourceIdx === -1) throw new Error("One or both guest records not found.");
+
+    // Reassign all reservations from source → target
+    for (const r of reservations) {
+      if (r.guestId === sourceGuestId) r.guestId = targetGuestId;
+    }
+
+    // Remove source guest record
+    guests.splice(sourceIdx, 1);
   }
 }

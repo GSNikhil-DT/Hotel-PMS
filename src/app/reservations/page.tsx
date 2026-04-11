@@ -30,12 +30,19 @@ export default async function ReservationsPage() {
     events: auditMap[id] ?? [],
   }));
 
+  const guestMap = new Map<string, (typeof reservations)[0]["guest"]>();
+  for (const row of reservations) {
+    if (!guestMap.has(row.guest.id)) guestMap.set(row.guest.id, row.guest);
+  }
+  const guests = Array.from(guestMap.values());
+
   return (
     <AppShell title="Reservations">
       <ReservationsBoard
         rows={reservations}
         rooms={rooms}
         roomTypes={roomTypes}
+        guests={guests}
         checkOutsToday={checkOutsToday}
         reservationAudits={reservationAudits}
         createReservationAction={createReservationAction}

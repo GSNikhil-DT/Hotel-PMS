@@ -39,7 +39,7 @@ export default async function HousekeepingPage() {
                 <CardDescription>Rooms that need cleaning after checkout.</CardDescription>
               </div>
               {dirtyRooms.length > 0 && (
-                <Badge variant="outline" className="border-amber-300 bg-amber-50 text-amber-700">
+                <Badge variant="outline" className="border-amber-500 bg-amber-500 text-white">
                   {dirtyRooms.length} pending
                 </Badge>
               )}
@@ -93,7 +93,7 @@ export default async function HousekeepingPage() {
                 </CardDescription>
               </div>
               {outOfServiceRooms.length > 0 && (
-                <Badge variant="outline" className="border-red-300 bg-red-50 text-red-700">
+                <Badge variant="outline" className="border-red-600 bg-red-600 text-white">
                   {outOfServiceRooms.length} room{outOfServiceRooms.length !== 1 ? "s" : ""}
                 </Badge>
               )}
@@ -123,7 +123,7 @@ export default async function HousekeepingPage() {
                       <TableCell className="text-sm text-muted-foreground">{room.roomType.name}</TableCell>
                       <TableCell className="text-sm text-muted-foreground">{room.floorLabel ?? "—"}</TableCell>
                       <TableCell>
-                        <Badge variant="outline" className="border-red-300 bg-red-50 text-red-700 text-xs">
+                        <Badge variant="outline" className="border-red-600 bg-red-600 text-white text-xs">
                           {room.status === "out_of_order" ? "Out of Order" : "Out of Service"}
                         </Badge>
                       </TableCell>

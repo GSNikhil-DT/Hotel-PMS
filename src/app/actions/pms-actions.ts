@@ -335,10 +335,22 @@ export async function updateGuestAction(formData: FormData) {
     fullName: String(formData.get("fullName") ?? "").trim(),
     phone: String(formData.get("phone") ?? "").trim() || undefined,
     email: String(formData.get("email") ?? "").trim() || undefined,
+    nationality: String(formData.get("nationality") ?? "").trim() || undefined,
     idType: String(formData.get("idType") ?? "").trim() || undefined,
     idNumber: String(formData.get("idNumber") ?? "").trim() || undefined,
     notes: String(formData.get("notes") ?? "").trim() || undefined,
   });
+  revalidatePath("/guests");
+}
+
+export async function mergeGuestsAction(formData: FormData) {
+  const targetGuestId = String(formData.get("targetGuestId") ?? "").trim();
+  const sourceGuestId = String(formData.get("sourceGuestId") ?? "").trim();
+  if (!targetGuestId || !sourceGuestId) throw new Error("Both guest IDs are required.");
+  if (targetGuestId === sourceGuestId) throw new Error("Cannot merge a guest with themselves.");
+
+  const repo = getPmsRepository();
+  await repo.mergeGuests(targetGuestId, sourceGuestId);
   revalidatePath("/guests");
 }
 

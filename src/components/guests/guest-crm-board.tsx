@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import {
   Ban,
   Crown,
+  GitMergeIcon,
   Pencil,
   Search,
   ShieldAlert,
@@ -61,9 +62,13 @@ import { cn } from "@/lib/utils";
 type GuestOptimisticUpdate =
   | { type: "flag_vip"; guestId: string; value: boolean }
   | { type: "flag_blacklist"; guestId: string; value: boolean }
-  | { type: "update_guest"; guestId: string; updates: Partial<Guest> };
+  | { type: "update_guest"; guestId: string; updates: Partial<Guest> }
+  | { type: "merge"; sourceGuestId: string };
 
 function profileReducer(profiles: GuestProfile[], update: GuestOptimisticUpdate): GuestProfile[] {
+  if (update.type === "merge") {
+    return profiles.filter((p) => p.guest.id !== update.sourceGuestId);
+  }
   return profiles.map((p) => {
     if (p.guest.id !== update.guestId) return p;
     switch (update.type) {
@@ -87,6 +92,7 @@ type GuestCrmBoardProps = {
   profiles: GuestProfile[];
   updateGuestAction: (formData: FormData) => void | Promise<void>;
   flagGuestAction: (formData: FormData) => void | Promise<void>;
+  mergeGuestsAction: (formData: FormData) => void | Promise<void>;
 };
 
 const PAGE_SIZE = 15;
@@ -95,7 +101,7 @@ const PAGE_SIZE = 15;
 // Main component
 // ---------------------------------------------------------------------------
 
-export function GuestCrmBoard({ profiles, updateGuestAction, flagGuestAction }: GuestCrmBoardProps) {
+export function GuestCrmBoard({ profiles, updateGuestAction, flagGuestAction, mergeGuestsAction }: GuestCrmBoardProps) {
   const router = useRouter();
   const [optimisticProfiles, updateOptimistic] = useOptimistic(profiles, profileReducer);
 
@@ -105,6 +111,9 @@ export function GuestCrmBoard({ profiles, updateGuestAction, flagGuestAction }: 
   const [selectedGuestId, setSelectedGuestId] = useState<string | null>(null);
   const [blacklistTarget, setBlacklistTarget] = useState<{ guestId: string; name: string; value: boolean } | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  // Merge: first click = select target, second = confirm source to merge into target
+  const [mergeTarget, setMergeTarget] = useState<{ guestId: string; name: string } | null>(null);
+  const [mergeSource, setMergeSource] = useState<{ guestId: string; name: string } | null>(null);
 
   useEffect(() => {
     if (!actionError) return;
@@ -153,6 +162,7 @@ export function GuestCrmBoard({ profiles, updateGuestAction, flagGuestAction }: 
       fullName: String(formData.get("fullName") ?? "").trim(),
       phone: String(formData.get("phone") ?? "").trim() || undefined,
       email: String(formData.get("email") ?? "").trim() || undefined,
+      nationality: String(formData.get("nationality") ?? "").trim() || undefined,
       idType: String(formData.get("idType") ?? "").trim() || undefined,
       idNumber: String(formData.get("idNumber") ?? "").trim() || undefined,
       notes: String(formData.get("notes") ?? "").trim() || undefined,
@@ -163,6 +173,21 @@ export function GuestCrmBoard({ profiles, updateGuestAction, flagGuestAction }: 
         await updateGuestAction(formData);
       } catch (err) {
         setActionError(err instanceof Error ? err.message : "Failed to save.");
+      }
+      router.refresh();
+    });
+  };
+
+  const handleMerge = (targetGuestId: string, sourceGuestId: string) => {
+    startTransition(async () => {
+      updateOptimistic({ type: "merge", sourceGuestId });
+      const fd = new FormData();
+      fd.set("targetGuestId", targetGuestId);
+      fd.set("sourceGuestId", sourceGuestId);
+      try {
+        await mergeGuestsAction(fd);
+      } catch (err) {
+        setActionError(err instanceof Error ? err.message : "Merge failed.");
       }
       router.refresh();
     });
@@ -260,6 +285,17 @@ export function GuestCrmBoard({ profiles, updateGuestAction, flagGuestAction }: 
           </div>
 
           {actionError && <p className="text-xs text-destructive">{actionError}</p>}
+          {mergeTarget && (
+            <div className="flex items-center gap-3 rounded-lg border border-violet-300 bg-violet-50 px-3 py-2 text-sm">
+              <GitMergeIcon className="size-4 text-violet-600 shrink-0" />
+              <span className="text-violet-800">
+                <strong>{mergeTarget.name}</strong> selected as merge target. Now click the merge icon on the duplicate record to merge it in.
+              </span>
+              <Button size="sm" variant="ghost" className="ml-auto text-violet-700 h-7 px-2" onClick={() => setMergeTarget(null)}>
+                Cancel
+              </Button>
+            </div>
+          )}
         </CardHeader>
 
         <Separator />
@@ -358,6 +394,38 @@ export function GuestCrmBoard({ profiles, updateGuestAction, flagGuestAction }: 
                             </TooltipTrigger>
                             <TooltipContent>{profile.guest.isBlacklisted ? "Remove blacklist" : "Blacklist"}</TooltipContent>
                           </Tooltip>
+                          <Tooltip>
+                            <TooltipTrigger render={<span className="inline-flex" />}>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                className={cn(
+                                  "h-7 w-7 p-0",
+                                  mergeTarget?.guestId === profile.guest.id
+                                    ? "text-violet-600 bg-violet-50"
+                                    : "text-muted-foreground",
+                                )}
+                                onClick={() => {
+                                  if (!mergeTarget) {
+                                    setMergeTarget({ guestId: profile.guest.id, name: profile.guest.fullName });
+                                  } else if (mergeTarget.guestId === profile.guest.id) {
+                                    setMergeTarget(null);
+                                  } else {
+                                    setMergeSource({ guestId: profile.guest.id, name: profile.guest.fullName });
+                                  }
+                                }}
+                              >
+                                <GitMergeIcon className="h-3.5 w-3.5" />
+                              </Button>
+                            </TooltipTrigger>
+                            <TooltipContent>
+                              {!mergeTarget
+                                ? "Select as merge target"
+                                : mergeTarget.guestId === profile.guest.id
+                                ? "Cancel merge selection"
+                                : `Merge this guest into ${mergeTarget.name}`}
+                            </TooltipContent>
+                          </Tooltip>
                         </div>
                       </TableCell>
                     </TableRow>
@@ -394,6 +462,39 @@ export function GuestCrmBoard({ profiles, updateGuestAction, flagGuestAction }: 
           )}
         </SheetContent>
       </Sheet>
+
+      {/* Merge confirm dialog */}
+      <Dialog
+        open={!!mergeSource && !!mergeTarget}
+        onOpenChange={(open) => { if (!open) { setMergeSource(null); } }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Merge Guest Records</DialogTitle>
+            <DialogDescription>
+              <strong>{mergeSource?.name}</strong> will be merged into <strong>{mergeTarget?.name}</strong>.
+              All stays and history from the duplicate will move to the target record.
+              The duplicate record will be permanently deleted. This cannot be undone.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setMergeSource(null)}>Cancel</Button>
+            <Button
+              variant="destructive"
+              onClick={() => {
+                if (!mergeTarget || !mergeSource) return;
+                const { guestId: targetId } = mergeTarget;
+                const { guestId: sourceId } = mergeSource;
+                setMergeSource(null);
+                setMergeTarget(null);
+                handleMerge(targetId, sourceId);
+              }}
+            >
+              Merge & Delete Duplicate
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Blacklist confirm dialog */}
       <Dialog open={!!blacklistTarget} onOpenChange={(open) => { if (!open) setBlacklistTarget(null); }}>
@@ -451,8 +552,8 @@ function GuestDetailPane({
           <div>
             <div className="flex items-center gap-2">
               <SheetTitle>{profile.guest.fullName}</SheetTitle>
-              {profile.guest.isVip && <Badge variant="outline" className="border-amber-200 bg-amber-50 text-amber-700 text-xs">VIP</Badge>}
-              {profile.guest.isBlacklisted && <Badge variant="outline" className="border-red-200 bg-red-50 text-red-700 text-xs">Blacklisted</Badge>}
+              {profile.guest.isVip && <Badge variant="outline" className="border-amber-500 bg-amber-500 text-white text-xs">VIP</Badge>}
+              {profile.guest.isBlacklisted && <Badge variant="outline" className="border-red-600 bg-red-600 text-white text-xs">Blacklisted</Badge>}
             </div>
             <SheetDescription>
               {profile.visitCount} stay{profile.visitCount !== 1 ? "s" : ""} · {profile.totalNights} night{profile.totalNights !== 1 ? "s" : ""} · {formatInr(profile.totalSpent)} total
@@ -467,6 +568,7 @@ function GuestDetailPane({
           <div className="grid gap-1.5 text-sm">
             <Row label="Phone" value={profile.guest.phone ?? "—"} />
             <Row label="Email" value={profile.guest.email ?? "—"} />
+            <Row label="Nationality" value={profile.guest.nationality ?? "—"} />
           </div>
         </section>
 
@@ -536,6 +638,9 @@ function GuestDetailPane({
                       {r.amountPaid > 0 && (
                         <span className="text-xs text-muted-foreground">{formatInr(r.amountPaid)} paid</span>
                       )}
+                      {r.balanceDue > 0 && (
+                        <span className="text-xs font-semibold text-destructive">{formatInr(r.balanceDue)} due</span>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -576,6 +681,10 @@ function GuestDetailPane({
                 <FieldRow>
                   <FieldLabel>Email</FieldLabel>
                   <Input name="email" type="email" placeholder="guest@example.com" defaultValue={profile.guest.email} />
+                </FieldRow>
+                <FieldRow>
+                  <FieldLabel>Nationality</FieldLabel>
+                  <Input name="nationality" placeholder="e.g. Indian, British…" defaultValue={profile.guest.nationality} />
                 </FieldRow>
               </FieldGroup>
 
@@ -679,10 +788,10 @@ function GuestAvatar({
       : "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold";
 
   const color = isBlacklisted
-    ? "bg-red-100 text-red-700"
+    ? "bg-red-600 text-white"
     : isVip
-      ? "bg-amber-100 text-amber-700"
-      : "bg-muted text-muted-foreground";
+      ? "bg-amber-500 text-white"
+      : "bg-slate-600 text-white";
 
   return <span className={cn(base, color)}>{initials}</span>;
 }
@@ -721,13 +830,13 @@ function formatDate(dateStr: string): string {
 function statusBadgeClass(status: ReservationStatus | "in_house" | "upcoming" | "past"): string {
   switch (status) {
     case "confirmed":
-    case "upcoming":   return "border-emerald-200 bg-emerald-50 text-emerald-700";
+    case "upcoming":   return "border-emerald-600 bg-emerald-600 text-white";
     case "checked_in":
-    case "in_house":   return "border-blue-200 bg-blue-50 text-blue-700";
+    case "in_house":   return "border-blue-600 bg-blue-600 text-white";
     case "checked_out":
-    case "past":       return "border-zinc-200 bg-zinc-50 text-zinc-600";
-    case "cancelled":  return "border-zinc-200 bg-zinc-50 text-zinc-500";
-    case "no_show":    return "border-red-200 bg-red-50 text-red-700";
-    default:           return "border-zinc-200 bg-zinc-50 text-zinc-600";
+    case "past":       return "border-zinc-500 bg-zinc-500 text-white";
+    case "cancelled":  return "border-zinc-400 bg-zinc-400 text-white";
+    case "no_show":    return "border-red-600 bg-red-600 text-white";
+    default:           return "border-zinc-500 bg-zinc-500 text-white";
   }
 }

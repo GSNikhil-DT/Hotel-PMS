@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
-import { getPmsRepository, type GuestFlag, type PaymentMethod } from "@/lib/pms";
+import { getPmsRepository, type CheckInInput, type GuestFlag, type PaymentMethod } from "@/lib/pms";
 
 const reservationPayloadSchema = z
   .object({
@@ -65,12 +65,17 @@ export async function createReservationAction(formData: FormData) {
     throw new Error(parsed.error.issues[0]?.message ?? "Invalid reservation details.");
   }
 
+  const roomTypeId = String(formData.get("roomTypeId") ?? "").trim() || undefined;
+  const rateOverrideRaw = Number(formData.get("rateOverride") ?? 0);
+  const rateOverride = rateOverrideRaw > 0 ? rateOverrideRaw : undefined;
   const repo = getPmsRepository();
   const { actor, ...payload } = parsed.data;
-  repo.createReservation({
+  await repo.createReservation({
     ...payload,
     status: "confirmed",
     createdBy: actor,
+    roomTypeId,
+    rateOverride,
   });
   refreshCoreViews();
 }
@@ -97,12 +102,14 @@ export async function updateReservationAction(formData: FormData) {
     throw new Error(parsed.error.issues[0]?.message ?? "Invalid reservation details.");
   }
 
+  const rateOverrideRaw = Number(formData.get("rateOverride") ?? 0);
+  const rateOverride = rateOverrideRaw > 0 ? rateOverrideRaw : undefined;
   const repo = getPmsRepository();
   const { actor, ...payload } = parsed.data;
-  repo.updateReservation({
+  await repo.updateReservation({
     ...payload,
-    status: "confirmed",
     createdBy: actor,
+    rateOverride,
   });
   refreshCoreViews();
 }
@@ -112,7 +119,7 @@ export async function cancelReservationAction(formData: FormData) {
   if (!reservationId) return;
 
   const repo = getPmsRepository();
-  repo.cancelReservation(reservationId);
+  await repo.cancelReservation(reservationId);
   refreshCoreViews();
 }
 
@@ -121,7 +128,7 @@ export async function reinstateReservationAction(formData: FormData) {
   if (!reservationId) return;
 
   const repo = getPmsRepository();
-  repo.reinstateReservation(reservationId);
+  await repo.reinstateReservation(reservationId);
   refreshCoreViews();
 }
 
@@ -130,7 +137,7 @@ export async function markDepositPaidAction(formData: FormData) {
   if (!reservationId) return;
 
   const repo = getPmsRepository();
-  repo.markDepositPaid(reservationId);
+  await repo.markDepositPaid(reservationId);
   refreshCoreViews();
 }
 
@@ -139,7 +146,7 @@ export async function markReservationNoShowAction(formData: FormData) {
   if (!reservationId) return;
 
   const repo = getPmsRepository();
-  repo.markReservationNoShow(reservationId);
+  await repo.markReservationNoShow(reservationId);
   refreshCoreViews();
 }
 
@@ -169,13 +176,62 @@ export async function sendReservationConfirmationsAction(formData: FormData) {
   return { sent };
 }
 
-export async function checkInReservationAction(formData: FormData) {
-  const reservationId = String(formData.get("reservationId") ?? "").trim();
-  if (!reservationId) return;
+const checkInSchema = z.object({
+  reservationId: z.string().min(1),
+  roomId: z.string().min(1),
+  keyCardsIssued: z.coerce.number().int().min(1).max(10),
+  primaryIdType: z.string().trim().optional(),
+  primaryIdNumber: z.string().trim().optional(),
+  accompanyingGuests: z.string().optional(), // JSON array
+});
+
+export async function checkInReservationAction(
+  _prevState: { error?: string } | null,
+  formData: FormData,
+): Promise<{ error?: string } | null> {
+  const parsed = checkInSchema.safeParse({
+    reservationId: formData.get("reservationId"),
+    roomId: formData.get("roomId"),
+    keyCardsIssued: formData.get("keyCardsIssued"),
+    primaryIdType: formData.get("primaryIdType") || undefined,
+    primaryIdNumber: formData.get("primaryIdNumber") || undefined,
+    accompanyingGuests: formData.get("accompanyingGuests") || undefined,
+  });
+
+  if (!parsed.success) {
+    return { error: parsed.error.issues[0]?.message ?? "Invalid check-in data." };
+  }
+
+  let accompanyingGuests: CheckInInput["accompanyingGuests"] = [];
+  if (parsed.data.accompanyingGuests) {
+    try {
+      accompanyingGuests = JSON.parse(parsed.data.accompanyingGuests);
+    } catch {
+      return { error: "Invalid accompanying guests data." };
+    }
+  }
 
   const repo = getPmsRepository();
-  repo.checkInReservation(reservationId);
+  try {
+    await repo.checkInReservation({
+      reservationId: parsed.data.reservationId,
+      roomId: parsed.data.roomId,
+      keyCardsIssued: parsed.data.keyCardsIssued,
+      primaryIdType: parsed.data.primaryIdType,
+      primaryIdNumber: parsed.data.primaryIdNumber,
+      accompanyingGuests,
+    });
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : "Check-in failed." };
+  }
+
   refreshCoreViews();
+  return null;
+}
+
+export async function listAvailableRoomsAction(roomTypeId?: string) {
+  const repo = getPmsRepository();
+  return repo.listAvailableRooms(roomTypeId);
 }
 
 export async function checkOutReservationAction(formData: FormData) {
@@ -183,7 +239,63 @@ export async function checkOutReservationAction(formData: FormData) {
   if (!reservationId) return;
 
   const repo = getPmsRepository();
-  repo.checkOutReservation(reservationId);
+  await repo.checkOutReservation(reservationId);
+  refreshCoreViews();
+}
+
+export async function checkOutWithSettlementAction(
+  _prevState: { error?: string } | null,
+  formData: FormData,
+): Promise<{ error?: string } | null> {
+  const reservationId = String(formData.get("reservationId") ?? "").trim();
+  if (!reservationId) return { error: "Missing reservation ID." };
+
+  const folioId = String(formData.get("folioId") ?? "").trim();
+  const paymentAmount = Number(formData.get("paymentAmount") ?? 0);
+  const paymentMethod = String(formData.get("paymentMethod") ?? "cash") as PaymentMethod;
+  const paymentReference = String(formData.get("paymentReference") ?? "").trim() || undefined;
+
+  const repo = getPmsRepository();
+  try {
+    if (folioId && paymentAmount > 0) {
+      await repo.collectPayment(folioId, paymentAmount, paymentMethod, paymentReference);
+    }
+    await repo.checkOutReservation(reservationId);
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : "Checkout failed." };
+  }
+
+  refreshCoreViews();
+  return null;
+}
+
+export async function checkOutOnCreditAction(
+  _prevState: { error?: string } | null,
+  formData: FormData,
+): Promise<{ error?: string } | null> {
+  const reservationId = String(formData.get("reservationId") ?? "").trim();
+  const creditNote = String(formData.get("creditNote") ?? "").trim();
+  if (!reservationId) return { error: "Missing reservation ID." };
+  if (!creditNote) return { error: "A credit note is required to check out on credit." };
+
+  const repo = getPmsRepository();
+  try {
+    await repo.checkOutOnCredit(reservationId, creditNote);
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : "Credit checkout failed." };
+  }
+  refreshCoreViews();
+  return null;
+}
+
+export async function addFolioChargeAction(formData: FormData) {
+  const folioId = String(formData.get("folioId") ?? "").trim();
+  const description = String(formData.get("description") ?? "").trim();
+  const amount = Number(formData.get("amount") ?? 0);
+  if (!folioId || !description || amount <= 0) throw new Error("Invalid charge details.");
+
+  const repo = getPmsRepository();
+  await repo.addFolioCharge(folioId, description, amount);
   refreshCoreViews();
 }
 
@@ -192,7 +304,7 @@ export async function markRoomCleanedAction(formData: FormData) {
   if (!roomId) return;
 
   const repo = getPmsRepository();
-  repo.markRoomAsCleaned(roomId);
+  await repo.markRoomAsCleaned(roomId);
   refreshCoreViews();
 }
 
@@ -207,8 +319,9 @@ export async function collectPaymentAction(formData: FormData) {
     throw new Error(parsed.error.issues[0]?.message ?? "Invalid payment details.");
   }
 
+  const reference = String(formData.get("reference") ?? "").trim() || undefined;
   const repo = getPmsRepository();
-  repo.collectPayment(parsed.data.folioId, parsed.data.amount, parsed.data.method as PaymentMethod);
+  await repo.collectPayment(parsed.data.folioId, parsed.data.amount, parsed.data.method as PaymentMethod, reference);
   refreshCoreViews();
 }
 
@@ -238,4 +351,95 @@ export async function flagGuestAction(formData: FormData) {
   const repo = getPmsRepository();
   await repo.flagGuest(guestId, flag, value);
   revalidatePath("/guests");
+}
+
+// Room type management
+
+export async function createRoomTypeAction(formData: FormData) {
+  const name = String(formData.get("name") ?? "").trim();
+  const baseRate = Number(formData.get("baseRate"));
+  const maxOccupancy = Number(formData.get("maxOccupancy"));
+  if (!name || isNaN(baseRate) || isNaN(maxOccupancy)) throw new Error("Invalid room type details.");
+
+  const repo = getPmsRepository();
+  await repo.createRoomType({ name, baseRate, maxOccupancy });
+  revalidatePath("/rooms");
+  revalidatePath("/");
+}
+
+export async function updateRoomTypeAction(formData: FormData) {
+  const roomTypeId = String(formData.get("roomTypeId") ?? "").trim();
+  const name = String(formData.get("name") ?? "").trim();
+  const baseRate = Number(formData.get("baseRate"));
+  const maxOccupancy = Number(formData.get("maxOccupancy"));
+  if (!roomTypeId || !name || isNaN(baseRate) || isNaN(maxOccupancy)) throw new Error("Invalid room type details.");
+
+  const repo = getPmsRepository();
+  await repo.updateRoomType({ roomTypeId, name, baseRate, maxOccupancy });
+  revalidatePath("/rooms");
+  revalidatePath("/");
+}
+
+export async function deleteRoomTypeAction(formData: FormData) {
+  const roomTypeId = String(formData.get("roomTypeId") ?? "").trim();
+  if (!roomTypeId) return;
+
+  const repo = getPmsRepository();
+  await repo.deleteRoomType(roomTypeId);
+  revalidatePath("/rooms");
+  revalidatePath("/");
+}
+
+// Room management
+
+export async function createRoomAction(formData: FormData) {
+  const roomNumber = String(formData.get("roomNumber") ?? "").trim();
+  const roomTypeId = String(formData.get("roomTypeId") ?? "").trim();
+  const floorLabel = String(formData.get("floorLabel") ?? "").trim() || undefined;
+  const bedType = String(formData.get("bedType") ?? "").trim() || undefined;
+  const isSmoking = formData.get("isSmoking") === "true";
+  if (!roomNumber || !roomTypeId) throw new Error("Room number and type are required.");
+
+  const repo = getPmsRepository();
+  await repo.createRoom({ roomNumber, roomTypeId, floorLabel, bedType, isSmoking });
+  revalidatePath("/rooms");
+  revalidatePath("/");
+}
+
+export async function updateRoomAction(formData: FormData) {
+  const roomId = String(formData.get("roomId") ?? "").trim();
+  const roomNumber = String(formData.get("roomNumber") ?? "").trim();
+  const roomTypeId = String(formData.get("roomTypeId") ?? "").trim();
+  const floorLabel = String(formData.get("floorLabel") ?? "").trim() || undefined;
+  const bedType = String(formData.get("bedType") ?? "").trim() || undefined;
+  const isSmoking = formData.get("isSmoking") === "true";
+  if (!roomId || !roomNumber || !roomTypeId) throw new Error("Invalid room details.");
+
+  const repo = getPmsRepository();
+  await repo.updateRoom({ roomId, roomNumber, roomTypeId, floorLabel, bedType, isSmoking });
+  revalidatePath("/rooms");
+  revalidatePath("/");
+}
+
+export async function setRoomStatusAction(formData: FormData) {
+  const roomId = String(formData.get("roomId") ?? "").trim();
+  const status = String(formData.get("status") ?? "").trim();
+  if (!roomId || !status) return;
+
+  const repo = getPmsRepository();
+  await repo.setRoomStatus(roomId, status as import("@/lib/pms").RoomStatus);
+  revalidatePath("/rooms");
+  revalidatePath("/");
+}
+
+export async function toggleRoomActiveAction(formData: FormData) {
+  const roomId = String(formData.get("roomId") ?? "").trim();
+  const isActive = formData.get("isActive") === "true";
+  const reason = String(formData.get("reason") ?? "").trim() || undefined;
+  if (!roomId) return;
+
+  const repo = getPmsRepository();
+  await repo.toggleRoomActive(roomId, isActive, reason);
+  revalidatePath("/rooms");
+  revalidatePath("/");
 }

@@ -93,6 +93,9 @@ export const rooms = pgTable(
     floorLabel: varchar("floor_label", { length: 20 }),
     status: roomStatusEnum("status").notNull().default("available"),
     isActive: boolean("is_active").notNull().default(true),
+    outOfServiceReason: varchar("out_of_service_reason", { length: 120 }),
+    bedType: varchar("bed_type", { length: 40 }),
+    isSmoking: boolean("is_smoking").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   },
@@ -133,6 +136,7 @@ export const reservations = pgTable("reservations", {
   guestId: uuid("guest_id")
     .notNull()
     .references(() => guests.id, { onDelete: "restrict" }),
+  roomTypeId: uuid("room_type_id").references(() => roomTypes.id, { onDelete: "restrict" }),
   roomId: uuid("room_id").references(() => rooms.id, { onDelete: "set null" }),
   status: reservationStatusEnum("status").notNull().default("confirmed"),
   depositStatus: depositStatusEnum("deposit_status").notNull().default("pending"),
@@ -140,12 +144,14 @@ export const reservations = pgTable("reservations", {
   commissionPercent: numeric("commission_percent", { precision: 5, scale: 2 })
     .notNull()
     .default("0"),
+  rateOverride: numeric("rate_override", { precision: 12, scale: 2 }),
   checkInDate: date("check_in_date", { mode: "string" }).notNull(),
   checkOutDate: date("check_out_date", { mode: "string" }).notNull(),
   adults: integer("adults").notNull().default(1),
   children: integer("children").notNull().default(0),
   notes: text("notes"),
   lastConfirmationSentAt: timestamp("last_confirmation_sent_at", { withTimezone: true }),
+  keyCardsIssued: integer("key_cards_issued").notNull().default(1),
   createdBy: varchar("created_by", { length: 120 }),
   updatedBy: varchar("updated_by", { length: 120 }),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
@@ -181,14 +187,34 @@ export const folios = pgTable("folios", {
     .references(() => hotels.id, { onDelete: "cascade" }),
   reservationId: uuid("reservation_id")
     .notNull()
+    .unique()
     .references(() => reservations.id, { onDelete: "cascade" }),
   subtotal: numeric("subtotal", { precision: 12, scale: 2 }).notNull().default("0"),
   taxTotal: numeric("tax_total", { precision: 12, scale: 2 }).notNull().default("0"),
+  chargesTotal: numeric("charges_total", { precision: 12, scale: 2 }).notNull().default("0"),
   total: numeric("total", { precision: 12, scale: 2 }).notNull().default("0"),
   amountPaid: numeric("amount_paid", { precision: 12, scale: 2 }).notNull().default("0"),
   balanceDue: numeric("balance_due", { precision: 12, scale: 2 }).notNull().default("0"),
+  creditNote: text("credit_note"),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+// ---------------------------------------------------------------------------
+// Folio charges (ad-hoc: damages, food, laundry, extras)
+// ---------------------------------------------------------------------------
+
+export const folioCharges = pgTable("folio_charges", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  hotelId: uuid("hotel_id")
+    .notNull()
+    .references(() => hotels.id, { onDelete: "cascade" }),
+  folioId: uuid("folio_id")
+    .notNull()
+    .references(() => folios.id, { onDelete: "cascade" }),
+  description: varchar("description", { length: 200 }).notNull(),
+  amount: numeric("amount", { precision: 12, scale: 2 }).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
 // ---------------------------------------------------------------------------
@@ -207,6 +233,24 @@ export const payments = pgTable("payments", {
   amount: numeric("amount", { precision: 12, scale: 2 }).notNull(),
   reference: varchar("reference", { length: 120 }),
   notes: text("notes"),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+// ---------------------------------------------------------------------------
+// Accompanying guests
+// ---------------------------------------------------------------------------
+
+export const accompanyingGuests = pgTable("accompanying_guests", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  hotelId: uuid("hotel_id")
+    .notNull()
+    .references(() => hotels.id, { onDelete: "cascade" }),
+  reservationId: uuid("reservation_id")
+    .notNull()
+    .references(() => reservations.id, { onDelete: "cascade" }),
+  fullName: varchar("full_name", { length: 140 }).notNull(),
+  idType: varchar("id_type", { length: 40 }),
+  idNumber: varchar("id_number", { length: 80 }),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
@@ -242,6 +286,7 @@ export const reservationsRelations = relations(reservations, ({ one, many }) => 
   room: one(rooms, { fields: [reservations.roomId], references: [rooms.id] }),
   auditEvents: many(reservationAuditEvents),
   folios: many(folios),
+  accompanyingGuests: many(accompanyingGuests),
 }));
 
 export const reservationAuditEventsRelations = relations(reservationAuditEvents, ({ one }) => ({
@@ -262,9 +307,23 @@ export const foliosRelations = relations(folios, ({ one, many }) => ({
     references: [reservations.id],
   }),
   payments: many(payments),
+  charges: many(folioCharges),
+}));
+
+export const folioChargesRelations = relations(folioCharges, ({ one }) => ({
+  hotel: one(hotels, { fields: [folioCharges.hotelId], references: [hotels.id] }),
+  folio: one(folios, { fields: [folioCharges.folioId], references: [folios.id] }),
 }));
 
 export const paymentsRelations = relations(payments, ({ one }) => ({
   hotel: one(hotels, { fields: [payments.hotelId], references: [hotels.id] }),
   folio: one(folios, { fields: [payments.folioId], references: [folios.id] }),
+}));
+
+export const accompanyingGuestsRelations = relations(accompanyingGuests, ({ one }) => ({
+  hotel: one(hotels, { fields: [accompanyingGuests.hotelId], references: [hotels.id] }),
+  reservation: one(reservations, {
+    fields: [accompanyingGuests.reservationId],
+    references: [reservations.id],
+  }),
 }));

@@ -588,11 +588,12 @@ function GuestDetailPane({
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="">None</SelectItem>
-                      <SelectItem value="aadhaar">Aadhaar</SelectItem>
-                      <SelectItem value="pan">PAN Card</SelectItem>
-                      <SelectItem value="passport">Passport</SelectItem>
-                      <SelectItem value="driving_license">Driving License</SelectItem>
-                      <SelectItem value="voter_id">Voter ID</SelectItem>
+                      <SelectItem value="Aadhaar">Aadhaar</SelectItem>
+                      <SelectItem value="PAN">PAN Card</SelectItem>
+                      <SelectItem value="Passport">Passport</SelectItem>
+                      <SelectItem value="Driving Licence">Driving Licence</SelectItem>
+                      <SelectItem value="Voter ID">Voter ID</SelectItem>
+                      <SelectItem value="Other">Other</SelectItem>
                     </SelectContent>
                   </Select>
                 </FieldRow>

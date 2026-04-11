@@ -2,9 +2,19 @@
 
 import { type ComponentType, startTransition, useEffect, useMemo, useOptimistic, useState } from "react";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, BadgeCheck, Ban, CalendarRange, LogOut, Pencil, RotateCcw, Search, UserX, Users } from "lucide-react";
+import { AlertTriangle, BadgeCheck, Ban, CalendarRange, LogOut, Pencil, RotateCcw, Search, UserX, Users, X } from "lucide-react";
+import { toast } from "sonner";
 
 import { CreateReservationSheet } from "@/components/forms/create-reservation-sheet";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -39,8 +49,9 @@ import {
   type ReservationRow,
   type ReservationStatus,
   type RoomStatus,
+  type RoomType,
 } from "@/lib/pms";
-import { titleFromStatus } from "@/lib/pms/format";
+import { formatInr, titleFromStatus } from "@/lib/pms/format";
 import { cn } from "@/lib/utils";
 
 // ---------------------------------------------------------------------------
@@ -127,7 +138,8 @@ function reservationReducer(rows: ReservationRow[], update: OptimisticUpdate): R
 
 type ReservationsBoardProps = {
   rows: ReservationRow[];
-  rooms: Array<{ status: RoomStatus }>;
+  rooms: Array<{ status: RoomStatus; isActive: boolean; roomTypeId: string }>;
+  roomTypes: RoomType[];
   checkOutsToday: number;
   reservationAudits: Array<{ reservationId: string; events: ReservationAuditEvent[] }>;
   createReservationAction: (formData: FormData) => void | Promise<void>;
@@ -160,6 +172,7 @@ const PAGE_SIZE = 12;
 export function ReservationsBoard({
   rows,
   rooms,
+  roomTypes,
   checkOutsToday,
   reservationAudits,
   createReservationAction,
@@ -182,24 +195,18 @@ export function ReservationsBoard({
   const [page, setPage] = useState(1);
   const [selectedReservationId, setSelectedReservationId] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [bulkFeedback, setBulkFeedback] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
+
+  // Confirmation dialog state
+  const [confirmDialog, setConfirmDialog] = useState<{
+    type: "cancel" | "no_show" | "bulk_no_show";
+    reservationId?: string;
+    guestName?: string;
+    count?: number;
+  } | null>(null);
 
   const today = dateOnly(new Date());
   const tomorrow = dateOnly(addDays(new Date(), 1));
-  const weekEnd = dateOnly(addDays(new Date(), 7));
-
-  useEffect(() => {
-    if (!bulkFeedback) return;
-    const timer = setTimeout(() => setBulkFeedback(null), 4000);
-    return () => clearTimeout(timer);
-  }, [bulkFeedback]);
-
-  useEffect(() => {
-    if (!actionError) return;
-    const timer = setTimeout(() => setActionError(null), 5000);
-    return () => clearTimeout(timer);
-  }, [actionError]);
+  const weekEnd = dateOnly(addDays(new Date(), 6));
 
   // -------------------------------------------------------------------------
   // Action handlers — optimistic update fires instantly, server syncs after
@@ -208,40 +215,74 @@ export function ReservationsBoard({
   const runMutation = (
     optimisticUpdate: OptimisticUpdate,
     serverAction: () => void | Promise<void>,
+    successMessage: string,
   ) => {
     startTransition(async () => {
       updateOptimistic(optimisticUpdate);
       try {
         await serverAction();
+        toast.success(successMessage);
       } catch (err) {
-        setActionError(err instanceof Error ? err.message : "Action failed.");
+        toast.error(err instanceof Error ? err.message : "Action failed.");
       }
       router.refresh();
     });
   };
 
-  const handleCancel = (reservationId: string) => {
+  // These open the confirmation dialog instead of firing directly
+  const handleCancelRequest = (reservationId: string, guestName: string) => {
+    setConfirmDialog({ type: "cancel", reservationId, guestName });
+  };
+
+  const handleNoShowRequest = (reservationId: string, guestName: string) => {
+    setConfirmDialog({ type: "no_show", reservationId, guestName });
+  };
+
+  const handleBulkNoShowRequest = () => {
+    if (selectedIds.length === 0) return;
+    setConfirmDialog({ type: "bulk_no_show", count: selectedIds.length });
+  };
+
+  // Confirmed actions — called after user approves the dialog
+  const handleCancelConfirmed = (reservationId: string) => {
     const fd = new FormData();
     fd.set("reservationId", reservationId);
-    runMutation({ type: "cancel", reservationId }, () => cancelReservationAction(fd));
+    runMutation({ type: "cancel", reservationId }, () => cancelReservationAction(fd), "Reservation cancelled.");
+  };
+
+  const handleNoShowConfirmed = (reservationId: string) => {
+    const fd = new FormData();
+    fd.set("reservationId", reservationId);
+    runMutation({ type: "no_show", reservationId }, () => markReservationNoShowAction(fd), "Marked as no-show.");
+  };
+
+  const handleBulkNoShowConfirmed = () => {
+    const ids = [...selectedIds];
+    const fd = new FormData();
+    fd.set("reservationIds", ids.join(","));
+    startTransition(async () => {
+      updateOptimistic({ type: "bulk_no_show", reservationIds: ids });
+      try {
+        const result = await bulkMarkNoShowAction(fd);
+        toast.success(`Marked ${result.updated} reservation(s) as no-show.`);
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : "Bulk action failed.");
+      }
+      setSelectedIds([]);
+      router.refresh();
+    });
   };
 
   const handleReinstate = (reservationId: string) => {
     const fd = new FormData();
     fd.set("reservationId", reservationId);
-    runMutation({ type: "reinstate", reservationId }, () => reinstateReservationAction(fd));
+    runMutation({ type: "reinstate", reservationId }, () => reinstateReservationAction(fd), "Reservation reinstated.");
   };
 
   const handleDepositPaid = (reservationId: string) => {
     const fd = new FormData();
     fd.set("reservationId", reservationId);
-    runMutation({ type: "deposit_paid", reservationId }, () => markDepositPaidAction(fd));
-  };
-
-  const handleNoShow = (reservationId: string) => {
-    const fd = new FormData();
-    fd.set("reservationId", reservationId);
-    runMutation({ type: "no_show", reservationId }, () => markReservationNoShowAction(fd));
+    runMutation({ type: "deposit_paid", reservationId }, () => markDepositPaidAction(fd), "Deposit marked as paid.");
   };
 
   const handleUpdateReservation = (formData: FormData) => {
@@ -263,25 +304,17 @@ export function ReservationsBoard({
       });
       try {
         await updateReservationAction(formData);
+        toast.success("Reservation updated.");
       } catch (err) {
-        setActionError(err instanceof Error ? err.message : "Could not update reservation.");
+        toast.error(err instanceof Error ? err.message : "Could not update reservation.");
       }
       router.refresh();
     });
   };
 
-  const handleBulkNoShow = () => {
-    if (selectedIds.length === 0) return;
-    const ids = [...selectedIds];
-    const fd = new FormData();
-    fd.set("reservationIds", ids.join(","));
-    startTransition(async () => {
-      updateOptimistic({ type: "bulk_no_show", reservationIds: ids });
-      const result = await bulkMarkNoShowAction(fd);
-      setBulkFeedback(`Marked ${result.updated} reservation(s) as no-show.`);
-      setSelectedIds([]);
-      router.refresh();
-    });
+  const handleCreateReservation = async (formData: FormData) => {
+    await createReservationAction(formData);
+    toast.success("Reservation created.");
   };
 
   const handleSendConfirmations = () => {
@@ -289,8 +322,12 @@ export function ReservationsBoard({
     const fd = new FormData();
     fd.set("reservationIds", selectedIds.join(","));
     startTransition(async () => {
-      const result = await sendReservationConfirmationsAction(fd);
-      setBulkFeedback(`Confirmation queue updated for ${result.sent} reservation(s).`);
+      try {
+        const result = await sendReservationConfirmationsAction(fd);
+        toast.success(`Confirmations queued for ${result.sent} reservation(s).`);
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : "Could not send confirmations.");
+      }
       router.refresh();
     });
   };
@@ -305,12 +342,12 @@ export function ReservationsBoard({
   );
 
   const capacity = useMemo(() => {
-    const availableRooms = rooms.filter((room) => room.status === "available").length;
     const dirtyRooms = rooms.filter((room) => room.status === "dirty").length;
-    const outOfServiceRooms = rooms.filter(
-      (room) => room.status === "out_of_order" || room.status === "out_of_service",
+    const outOfServiceRooms = rooms.filter((room) => !room.isActive).length;
+    // Operational = active rooms that are not out of service/order
+    const operationalRooms = rooms.filter(
+      (room) => room.isActive && room.status !== "out_of_order" && room.status !== "out_of_service",
     ).length;
-    const operationalRooms = rooms.length - outOfServiceRooms;
 
     const todayDemand = optimisticRows.filter(
       (row) =>
@@ -324,7 +361,7 @@ export function ReservationsBoard({
     ).length;
 
     return {
-      availableRooms,
+      availableRooms: Math.max(0, operationalRooms - todayDemand),
       dirtyRooms,
       outOfServiceRooms,
       operationalRooms,
@@ -380,6 +417,7 @@ export function ReservationsBoard({
         status: row.reservation.status,
         checkInDate: row.reservation.checkInDate,
         checkOutDate: row.reservation.checkOutDate,
+        roomTypeId: row.reservation.roomTypeId,
       })),
     [optimisticRows],
   );
@@ -403,9 +441,11 @@ export function ReservationsBoard({
           ))}
         </div>
         <CreateReservationSheet
-          action={createReservationAction}
+          action={handleCreateReservation}
           existingRows={validationRows}
           operationalRoomCount={capacity.operationalRooms}
+          roomTypes={roomTypes}
+          rooms={rooms}
         />
       </div>
 
@@ -487,11 +527,6 @@ export function ReservationsBoard({
             <Button type="button" size="sm" variant="outline" disabled={selectedIds.length === 0} onClick={handleSendConfirmations}>
               Send Confirmations
             </Button>
-            <Button type="button" size="sm" variant="outline" disabled={selectedIds.length === 0} onClick={handleBulkNoShow}>
-              Mark No-show
-            </Button>
-            {bulkFeedback && <span className="text-xs text-muted-foreground">{bulkFeedback}</span>}
-            {actionError && <span className="text-xs text-destructive">{actionError}</span>}
           </div>
         </CardHeader>
 
@@ -505,16 +540,18 @@ export function ReservationsBoard({
                   <TableHead className="w-10" />
                   <TableHead>Guest</TableHead>
                   <TableHead>Stay</TableHead>
+                  <TableHead>Room Type</TableHead>
                   <TableHead>Source</TableHead>
                   <TableHead>Status</TableHead>
                   <TableHead>Deposit</TableHead>
+                  <TableHead>Amount</TableHead>
                   <TableHead className="w-24 text-right">Actions</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {pageRows.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={7} className="py-10 text-center text-sm text-muted-foreground">
+                    <TableCell colSpan={9} className="py-10 text-center text-sm text-muted-foreground">
                       No reservations match these filters.
                     </TableCell>
                   </TableRow>
@@ -554,6 +591,9 @@ export function ReservationsBoard({
                           {nightCount(row.reservation.checkInDate, row.reservation.checkOutDate)} night{nightCount(row.reservation.checkInDate, row.reservation.checkOutDate) !== 1 ? "s" : ""}
                         </p>
                       </TableCell>
+                      <TableCell className="text-sm text-muted-foreground">
+                        {row.roomType?.name ?? "—"}
+                      </TableCell>
                       <TableCell>
                         <p className="text-sm">{titleFromStatus(row.reservation.source)}</p>
                       </TableCell>
@@ -566,6 +606,9 @@ export function ReservationsBoard({
                         <Badge variant="outline" className={depositBadgeClass(row.reservation.depositStatus)}>
                           {titleFromStatus(row.reservation.depositStatus)}
                         </Badge>
+                      </TableCell>
+                      <TableCell className="text-sm font-medium tabular-nums">
+                        {row.folio ? formatInr(row.folio.total) : "—"}
                       </TableCell>
                       <TableCell className="text-right" onClick={(e) => e.stopPropagation()}>
                         <div className="flex justify-end gap-1">
@@ -581,6 +624,8 @@ export function ReservationsBoard({
                                     action={handleUpdateReservation}
                                     existingRows={validationRows}
                                     operationalRoomCount={capacity.operationalRooms}
+                                    roomTypes={roomTypes}
+                                    rooms={rooms}
                                     initialValues={{
                                       reservationId: row.reservation.id,
                                       guestName: row.guest.fullName,
@@ -592,6 +637,8 @@ export function ReservationsBoard({
                                       adults: row.reservation.adults,
                                       children: row.reservation.children,
                                       notes: row.reservation.notes,
+                                      roomTypeId: row.reservation.roomTypeId,
+                                      rateOverride: row.reservation.rateOverride,
                                     }}
                                   />
                                 </TooltipTrigger>
@@ -608,12 +655,12 @@ export function ReservationsBoard({
                               <ActionButton
                                 icon={Ban}
                                 tooltip="Cancel"
-                                onClick={() => handleCancel(row.reservation.id)}
+                                onClick={() => handleCancelRequest(row.reservation.id, row.guest.fullName)}
                               />
                               <ActionButton
                                 icon={UserX}
                                 tooltip="No-show"
-                                onClick={() => handleNoShow(row.reservation.id)}
+                                onClick={() => handleNoShowRequest(row.reservation.id, row.guest.fullName)}
                               />
                             </>
                           )}
@@ -647,6 +694,57 @@ export function ReservationsBoard({
           </div>
         </CardContent>
       </Card>
+
+      {/* Confirmation dialogs */}
+      <AlertDialog open={!!confirmDialog} onOpenChange={(open) => { if (!open) setConfirmDialog(null); }} disablePointerDismissal={false}>
+        <AlertDialogContent>
+          <button
+            type="button"
+            className="absolute top-3.5 right-3.5 inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+            onClick={() => setConfirmDialog(null)}
+          >
+            <X className="h-4 w-4" />
+            <span className="sr-only">Close</span>
+          </button>
+
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {confirmDialog?.type === "cancel" && "Cancel reservation?"}
+              {confirmDialog?.type === "no_show" && "Mark as no-show?"}
+              {confirmDialog?.type === "bulk_no_show" && "Mark as no-show?"}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {confirmDialog?.type === "cancel" &&
+                `This will cancel ${confirmDialog.guestName}'s reservation. You can reinstate it later if needed.`}
+              {confirmDialog?.type === "no_show" &&
+                `Mark ${confirmDialog.guestName} as no-show. This cannot be easily undone.`}
+              {confirmDialog?.type === "bulk_no_show" &&
+                `You are about to mark ${confirmDialog.count} reservation(s) as no-show. This affects multiple records.`}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+
+          <AlertDialogFooter>
+            <AlertDialogAction
+              className="bg-destructive text-white hover:bg-destructive/90"
+              onClick={() => {
+                if (!confirmDialog) return;
+                if (confirmDialog.type === "cancel" && confirmDialog.reservationId) {
+                  handleCancelConfirmed(confirmDialog.reservationId);
+                } else if (confirmDialog.type === "no_show" && confirmDialog.reservationId) {
+                  handleNoShowConfirmed(confirmDialog.reservationId);
+                } else if (confirmDialog.type === "bulk_no_show") {
+                  handleBulkNoShowConfirmed();
+                }
+                setConfirmDialog(null);
+              }}
+            >
+              {confirmDialog?.type === "cancel" && "Cancel Reservation"}
+              {confirmDialog?.type === "no_show" && "Mark No-show"}
+              {confirmDialog?.type === "bulk_no_show" && `Mark ${confirmDialog?.count} as No-show`}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <Sheet open={!!selectedRow} onOpenChange={(open) => { if (!open) setSelectedReservationId(null); }}>
         <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-xl">

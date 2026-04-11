@@ -33,6 +33,10 @@ export type Room = {
   roomTypeId: string;
   floorLabel?: string;
   status: RoomStatus;
+  isActive: boolean;
+  outOfServiceReason?: string;
+  bedType?: string;
+  isSmoking: boolean;
 };
 
 export type Guest = {
@@ -81,23 +85,50 @@ export type UpdateGuestInput = {
   notes?: string;
 };
 
+export type AccompanyingGuest = {
+  id: string;
+  fullName: string;
+  idType?: string;
+  idNumber?: string;
+};
+
 export type Reservation = {
   id: string;
   guestId: string;
+  roomTypeId?: string;
   roomId?: string;
   status: ReservationStatus;
   depositStatus: DepositStatus;
   source: string;
   commissionPercent: number;
+  rateOverride?: number;
   lastConfirmationSentAt?: string;
   checkInDate: string;
   checkOutDate: string;
   adults: number;
   children: number;
+  keyCardsIssued: number;
   notes?: string;
   createdAt: string;
   updatedAt: string;
   updatedBy: string;
+};
+
+export type CheckInInput = {
+  reservationId: string;
+  roomId: string;
+  keyCardsIssued: number;
+  primaryIdType?: string;
+  primaryIdNumber?: string;
+  accompanyingGuests: Array<{ fullName: string; idType?: string; idNumber?: string }>;
+};
+
+export type FolioCharge = {
+  id: string;
+  folioId: string;
+  description: string;
+  amount: number;
+  createdAt: string;
 };
 
 export type Folio = {
@@ -105,9 +136,11 @@ export type Folio = {
   reservationId: string;
   subtotal: number;
   taxTotal: number;
+  chargesTotal: number;
   total: number;
   amountPaid: number;
   balanceDue: number;
+  creditNote?: string;
 };
 
 export type Payment = {
@@ -124,6 +157,8 @@ export type ReservationRow = {
   guest: Guest;
   room?: Room;
   roomType?: RoomType;
+  folio?: Folio;
+  charges?: FolioCharge[];
 };
 
 export type ReservationAuditEvent = {
@@ -140,6 +175,7 @@ export type FolioRow = {
   reservation: Reservation;
   guest: Guest;
   payments: Payment[];
+  charges: FolioCharge[];
 };
 
 export type DashboardSnapshot = {
@@ -163,9 +199,11 @@ export type CreateReservationInput = {
   adults: number;
   children: number;
   notes?: string;
+  roomTypeId?: string;
+  rateOverride?: number;
 };
 
-export type UpdateReservationInput = CreateReservationInput & {
+export type UpdateReservationInput = Omit<CreateReservationInput, "status"> & {
   reservationId: string;
 };
 
@@ -181,15 +219,28 @@ export type PmsRepository = {
   bulkMarkNoShow(reservationIds: string[], actor?: string): number | Promise<number>;
   sendReservationConfirmations(reservationIds: string[], actor?: string): number | Promise<number>;
   listReservationAuditEvents(reservationId: string): ReservationAuditEvent[] | Promise<ReservationAuditEvent[]>;
+  batchListReservationAuditEvents(reservationIds: string[]): Record<string, ReservationAuditEvent[]> | Promise<Record<string, ReservationAuditEvent[]>>;
   listArrivals(): ReservationRow[] | Promise<ReservationRow[]>;
   listInHouse(): ReservationRow[] | Promise<ReservationRow[]>;
-  checkInReservation(reservationId: string): void | Promise<void>;
+  checkInReservation(input: CheckInInput): void | Promise<void>;
+  listAvailableRooms(roomTypeId?: string): Promise<Array<Room & { roomType: RoomType }>>;
   checkOutReservation(reservationId: string): void | Promise<void>;
   listRooms(): Array<Room & { roomType: RoomType }> | Promise<Array<Room & { roomType: RoomType }>>;
   markRoomAsCleaned(roomId: string): void | Promise<void>;
   listFolios(): FolioRow[] | Promise<FolioRow[]>;
-  collectPayment(folioId: string, amount: number, method: PaymentMethod): void | Promise<void>;
+  getInvoiceData(folioId: string): FolioRow | null | Promise<FolioRow | null>;
+  collectPayment(folioId: string, amount: number, method: PaymentMethod, reference?: string): void | Promise<void>;
+  addFolioCharge(folioId: string, description: string, amount: number): void | Promise<void>;
+  checkOutOnCredit(reservationId: string, creditNote: string): void | Promise<void>;
   listGuestProfiles(): GuestProfile[] | Promise<GuestProfile[]>;
   updateGuest(input: UpdateGuestInput): void | Promise<void>;
   flagGuest(guestId: string, flag: GuestFlag, value: boolean): void | Promise<void>;
+  listRoomTypes(): RoomType[] | Promise<RoomType[]>;
+  createRoomType(input: { name: string; baseRate: number; maxOccupancy: number }): RoomType | Promise<RoomType>;
+  updateRoomType(input: { roomTypeId: string; name: string; baseRate: number; maxOccupancy: number }): void | Promise<void>;
+  deleteRoomType(roomTypeId: string): void | Promise<void>;
+  createRoom(input: { roomNumber: string; roomTypeId: string; floorLabel?: string; bedType?: string; isSmoking?: boolean }): Room | Promise<Room>;
+  updateRoom(input: { roomId: string; roomNumber: string; roomTypeId: string; floorLabel?: string; bedType?: string; isSmoking?: boolean }): void | Promise<void>;
+  setRoomStatus(roomId: string, status: RoomStatus): void | Promise<void>;
+  toggleRoomActive(roomId: string, isActive: boolean, reason?: string): void | Promise<void>;
 };

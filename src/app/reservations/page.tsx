@@ -16,24 +16,26 @@ export const dynamic = "force-dynamic";
 
 export default async function ReservationsPage() {
   const repo = getPmsRepository();
-  const [reservations, rooms, snapshot] = await Promise.all([
+  const [reservations, rooms, roomTypes, snapshot] = await Promise.all([
     repo.listReservations(),
     repo.listRooms(),
+    repo.listRoomTypes(),
     repo.getDashboardSnapshot(),
   ]);
   const { checkOutsToday } = snapshot;
-  const reservationAudits = await Promise.all(
-    reservations.map(async (row) => ({
-      reservationId: row.reservation.id,
-      events: await repo.listReservationAuditEvents(row.reservation.id),
-    })),
-  );
+  const reservationIds = reservations.map((row) => row.reservation.id);
+  const auditMap = await repo.batchListReservationAuditEvents(reservationIds);
+  const reservationAudits = reservationIds.map((id) => ({
+    reservationId: id,
+    events: auditMap[id] ?? [],
+  }));
 
   return (
     <AppShell title="Reservations">
       <ReservationsBoard
         rows={reservations}
         rooms={rooms}
+        roomTypes={roomTypes}
         checkOutsToday={checkOutsToday}
         reservationAudits={reservationAudits}
         createReservationAction={createReservationAction}

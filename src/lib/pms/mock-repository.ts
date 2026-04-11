@@ -2,6 +2,7 @@ import {
   type CreateReservationInput,
   type DashboardSnapshot,
   type Folio,
+  type FolioCharge,
   type FolioRow,
   type Guest,
   type GuestFlag,
@@ -14,6 +15,7 @@ import {
   type ReservationAuditEvent,
   type ReservationRow,
   type Room,
+  type RoomStatus,
   type RoomType,
   type UpdateGuestInput,
   type UpdateReservationInput,
@@ -27,12 +29,12 @@ const roomTypes: RoomType[] = [
 ];
 
 const rooms: Room[] = [
-  { id: "r-101", roomNumber: "101", roomTypeId: "rt-standard", floorLabel: "1", status: "available" },
-  { id: "r-102", roomNumber: "102", roomTypeId: "rt-standard", floorLabel: "1", status: "available" },
-  { id: "r-103", roomNumber: "103", roomTypeId: "rt-standard", floorLabel: "1", status: "dirty" },
-  { id: "r-201", roomNumber: "201", roomTypeId: "rt-deluxe", floorLabel: "2", status: "occupied" },
-  { id: "r-202", roomNumber: "202", roomTypeId: "rt-deluxe", floorLabel: "2", status: "available" },
-  { id: "r-203", roomNumber: "203", roomTypeId: "rt-deluxe", floorLabel: "2", status: "out_of_service" },
+  { id: "r-101", roomNumber: "101", roomTypeId: "rt-standard", floorLabel: "1", status: "available", isActive: true, isSmoking: false, bedType: "Double Bed" },
+  { id: "r-102", roomNumber: "102", roomTypeId: "rt-standard", floorLabel: "1", status: "available", isActive: true, isSmoking: false, bedType: "Twin Beds" },
+  { id: "r-103", roomNumber: "103", roomTypeId: "rt-standard", floorLabel: "1", status: "dirty", isActive: true, isSmoking: false, bedType: "Double Bed" },
+  { id: "r-201", roomNumber: "201", roomTypeId: "rt-deluxe", floorLabel: "2", status: "occupied", isActive: true, isSmoking: false, bedType: "King Bed" },
+  { id: "r-202", roomNumber: "202", roomTypeId: "rt-deluxe", floorLabel: "2", status: "available", isActive: true, isSmoking: true, bedType: "Double Bed" },
+  { id: "r-203", roomNumber: "203", roomTypeId: "rt-deluxe", floorLabel: "2", status: "out_of_service", isActive: false, isSmoking: false, bedType: "Queen Bed" },
 ];
 
 const guests: Guest[] = [
@@ -58,6 +60,7 @@ const reservations: Reservation[] = [
     checkOutDate: tomorrow,
     adults: 2,
     children: 0,
+    keyCardsIssued: 1,
     createdAt: nowIso,
     updatedAt: nowIso,
     updatedBy: "Owner",
@@ -74,6 +77,7 @@ const reservations: Reservation[] = [
     checkOutDate: tomorrow,
     adults: 2,
     children: 1,
+    keyCardsIssued: 2,
     createdAt: nowIso,
     updatedAt: nowIso,
     updatedBy: "Owner",
@@ -89,6 +93,7 @@ const reservations: Reservation[] = [
     checkOutDate: tomorrow,
     adults: 1,
     children: 0,
+    keyCardsIssued: 1,
     createdAt: nowIso,
     updatedAt: nowIso,
     updatedBy: "Owner",
@@ -104,6 +109,7 @@ const reservations: Reservation[] = [
     checkOutDate: dateOnly(addDays(new Date(), 3)),
     adults: 2,
     children: 0,
+    keyCardsIssued: 1,
     createdAt: nowIso,
     updatedAt: nowIso,
     updatedBy: "Owner",
@@ -135,11 +141,14 @@ const folios: Folio[] = [
     reservationId: "res-2",
     subtotal: 2600,
     taxTotal: 312,
+    chargesTotal: 0,
     total: 2912,
     amountPaid: 1500,
     balanceDue: 1412,
   },
 ];
+
+const folioCharges: FolioCharge[] = [];
 
 const payments: Payment[] = [
   {
@@ -255,21 +264,25 @@ function findPotentialDuplicate(
 function joinReservationRows(list: Reservation[]): ReservationRow[] {
   return list.map((reservation) => {
     const guest = guests.find((item) => item.id === reservation.guestId);
+    if (!guest) throw new Error(`Guest not found for reservation ${reservation.id}`);
+
     const room = rooms.find((item) => item.id === reservation.roomId);
-    const roomType = findRoomTypeByRoom(reservation.roomId);
+    // Prefer roomType from assigned room; fall back to reserved room type
+    const roomType = room
+      ? roomTypes.find((t) => t.id === room.roomTypeId)
+      : (reservation.roomTypeId ? roomTypes.find((t) => t.id === reservation.roomTypeId) : undefined);
+    const folio = folios.find((f) => f.reservationId === reservation.id);
+    const charges = folio ? folioCharges.filter((c) => c.folioId === folio.id) : [];
 
-    if (!guest) {
-      throw new Error(`Guest not found for reservation ${reservation.id}`);
-    }
-
-    return { reservation, guest, room, roomType };
+    return { reservation, guest, room, roomType, folio, charges };
   });
 }
 
 function createFolioForReservation(reservation: Reservation): Folio {
   const roomType = findRoomTypeByRoom(reservation.roomId) ?? roomTypes[0];
   const nights = nightsBetween(reservation.checkInDate, reservation.checkOutDate);
-  const subtotal = nights * roomType.baseRate;
+  const effectiveRate = reservation.rateOverride != null && reservation.rateOverride > 0 ? reservation.rateOverride : roomType.baseRate;
+  const subtotal = nights * effectiveRate;
   const taxTotal = Math.round(subtotal * TAX_RATE);
   const total = subtotal + taxTotal;
 
@@ -278,6 +291,7 @@ function createFolioForReservation(reservation: Reservation): Folio {
     reservationId: reservation.id,
     subtotal,
     taxTotal,
+    chargesTotal: 0,
     total,
     amountPaid: 0,
     balanceDue: total,
@@ -306,12 +320,14 @@ export class MockPmsRepository implements PmsRepository {
         : Math.round((occupiedRooms / totalOperationalRooms) * 100);
 
     const todayKey = dateOnly(new Date());
+    // Expected arrivals today (confirmed, not yet checked in)
     const checkInsToday = reservations.filter(
-      (reservation) => reservation.status === "checked_in" && reservation.checkInDate === todayKey,
+      (reservation) => reservation.status === "confirmed" && reservation.checkInDate === todayKey,
     ).length;
 
+    // Expected departures today (checked in, due to check out today)
     const checkOutsToday = reservations.filter(
-      (reservation) => reservation.status === "checked_out" && reservation.checkOutDate === todayKey,
+      (reservation) => reservation.status === "checked_in" && reservation.checkOutDate === todayKey,
     ).length;
 
     const pendingDues = folios.reduce((sum, folio) => sum + folio.balanceDue, 0);
@@ -377,18 +393,22 @@ export class MockPmsRepository implements PmsRepository {
 
     guests.push(guest);
 
+    const resolvedRoomTypeId = input.roomTypeId ?? roomTypes[0]?.id;
     const now = new Date().toISOString();
     const reservation: Reservation = {
       id: makeId("res"),
       guestId: guest.id,
+      roomTypeId: resolvedRoomTypeId,
       status: "confirmed",
       depositStatus: input.depositStatus,
       source: input.source,
       commissionPercent: 0,
+      rateOverride: input.rateOverride,
       checkInDate: input.checkInDate,
       checkOutDate: input.checkOutDate,
       adults: input.adults,
       children: input.children,
+      keyCardsIssued: 1,
       notes: input.notes,
       createdAt: now,
       updatedAt: now,
@@ -396,6 +416,26 @@ export class MockPmsRepository implements PmsRepository {
     };
 
     reservations.push(reservation);
+
+    // Create estimated folio immediately so deposits can be collected pre-check-in
+    const rt = roomTypes.find((t) => t.id === resolvedRoomTypeId) ?? roomTypes[0];
+    if (rt) {
+      const nights = nightsBetween(reservation.checkInDate, reservation.checkOutDate);
+      const effectiveRate = input.rateOverride != null && input.rateOverride > 0 ? input.rateOverride : rt.baseRate;
+      const subtotal = nights * effectiveRate;
+      const taxTotal = Math.round(subtotal * TAX_RATE);
+      folios.push({
+        id: makeId("fol"),
+        reservationId: reservation.id,
+        subtotal,
+        taxTotal,
+        chargesTotal: 0,
+        total: subtotal + taxTotal,
+        amountPaid: 0,
+        balanceDue: subtotal + taxTotal,
+      });
+    }
+
     addAuditEvent(reservation.id, actor, "created", "Reservation created as confirmed.");
     return reservation;
   }
@@ -477,10 +517,11 @@ export class MockPmsRepository implements PmsRepository {
 
   markReservationNoShow(reservationId: string): void {
     const reservation = reservations.find((item) => item.id === reservationId);
-    if (!reservation) return;
-    if (reservation.status !== "confirmed") return;
+    if (!reservation || reservation.status !== "confirmed") return;
     reservation.status = "no_show";
-    assignReservationMeta(reservation, "Reservations Desk", "Reservation marked as no-show.");
+    assignReservationMeta(reservation, "Reservations Desk", "Reservation marked as no-show. Folio voided.");
+    const folio = folios.find((f) => f.reservationId === reservationId);
+    if (folio) folio.balanceDue = 0;
   }
 
   markDepositPaid(reservationId: string): void {
@@ -535,9 +576,26 @@ export class MockPmsRepository implements PmsRepository {
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
+  batchListReservationAuditEvents(reservationIds: string[]): Record<string, ReservationAuditEvent[]> {
+    const result: Record<string, ReservationAuditEvent[]> = {};
+    for (const event of reservationAuditEvents) {
+      if (reservationIds.includes(event.reservationId)) {
+        (result[event.reservationId] ??= []).push(event);
+      }
+    }
+    // Sort each list descending
+    for (const id of Object.keys(result)) {
+      result[id].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    }
+    return result;
+  }
+
   listArrivals(): ReservationRow[] {
+    const today = dateOnly(new Date());
     return joinReservationRows(
-      reservations.filter((reservation) => reservation.status === "confirmed"),
+      reservations.filter(
+        (reservation) => reservation.status === "confirmed" && reservation.checkInDate === today,
+      ),
     );
   }
 
@@ -547,21 +605,30 @@ export class MockPmsRepository implements PmsRepository {
     );
   }
 
-  checkInReservation(reservationId: string): void {
+  listAvailableRooms(roomTypeId?: string) {
+    const filtered = rooms.filter(
+      (r) => r.status === "available" && r.isActive && (!roomTypeId || r.roomTypeId === roomTypeId),
+    );
+    return Promise.resolve(
+      filtered.map((r) => {
+        const rt = roomTypes.find((t) => t.id === r.roomTypeId) ?? roomTypes[0];
+        return { ...r, roomType: rt };
+      }),
+    );
+  }
+
+  checkInReservation(input: import("@/lib/pms/types").CheckInInput): void {
+    const { reservationId, roomId, keyCardsIssued } = input;
     const reservation = reservations.find((item) => item.id === reservationId);
     if (!reservation || reservation.status !== "confirmed") return;
-    if (reservation.checkInDate > dateOnly(new Date())) {
-      throw new Error("Cannot check in before arrival date.");
-    }
 
-    const availableRoom = rooms.find((room) => room.status === "available");
-    if (!availableRoom) {
-      throw new Error("No available room for check-in.");
-    }
+    const selectedRoom = rooms.find((room) => room.id === roomId && room.status === "available");
+    if (!selectedRoom) throw new Error("Selected room is not available.");
 
     reservation.status = "checked_in";
-    reservation.roomId = availableRoom.id;
-    availableRoom.status = "occupied";
+    reservation.roomId = selectedRoom.id;
+    reservation.keyCardsIssued = keyCardsIssued;
+    selectedRoom.status = "occupied";
     assignReservationMeta(reservation, "Front Desk", "Guest checked in.");
 
     const existingFolio = folios.find((item) => item.reservationId === reservation.id);
@@ -606,16 +673,66 @@ export class MockPmsRepository implements PmsRepository {
   listFolios(): FolioRow[] {
     return folios.map((folio) => {
       const reservation = reservations.find((item) => item.id === folio.reservationId);
-      if (!reservation) {
-        throw new Error(`Reservation missing for folio ${folio.id}`);
-      }
+      if (!reservation) throw new Error(`Reservation missing for folio ${folio.id}`);
       const guest = guests.find((item) => item.id === reservation.guestId);
-      if (!guest) {
-        throw new Error(`Guest missing for folio ${folio.id}`);
-      }
-      const folioPayments = payments.filter((item) => item.folioId === folio.id);
-      return { folio, reservation, guest, payments: folioPayments };
+      if (!guest) throw new Error(`Guest missing for folio ${folio.id}`);
+      return {
+        folio,
+        reservation,
+        guest,
+        payments: payments.filter((item) => item.folioId === folio.id),
+        charges: folioCharges.filter((item) => item.folioId === folio.id),
+      };
     });
+  }
+
+  getInvoiceData(folioId: string): FolioRow | null {
+    const folio = folios.find((f) => f.id === folioId);
+    if (!folio) return null;
+    const reservation = reservations.find((item) => item.id === folio.reservationId);
+    if (!reservation) return null;
+    const guest = guests.find((item) => item.id === reservation.guestId);
+    if (!guest) return null;
+    return {
+      folio,
+      reservation,
+      guest,
+      payments: payments.filter((item) => item.folioId === folio.id),
+      charges: folioCharges.filter((item) => item.folioId === folio.id),
+    };
+  }
+
+  addFolioCharge(folioId: string, description: string, amount: number): void {
+    const folio = folios.find((f) => f.id === folioId);
+    if (!folio || amount <= 0) return;
+
+    folioCharges.push({
+      id: makeId("chg"),
+      folioId,
+      description: description.trim(),
+      amount,
+      createdAt: new Date().toISOString(),
+    });
+
+    folio.chargesTotal += amount;
+    folio.total = folio.subtotal + folio.taxTotal + folio.chargesTotal;
+    folio.balanceDue = Math.max(folio.total - folio.amountPaid, 0);
+  }
+
+  checkOutOnCredit(reservationId: string, creditNote: string): void {
+    const reservation = reservations.find((r) => r.id === reservationId);
+    if (!reservation || reservation.status !== "checked_in") return;
+
+    reservation.status = "checked_out";
+    assignReservationMeta(reservation, "Front Desk", `Checked out on credit. Note: ${creditNote}`);
+
+    if (reservation.roomId) {
+      const room = rooms.find((r) => r.id === reservation.roomId);
+      if (room) room.status = "dirty";
+    }
+
+    const folio = folios.find((f) => f.reservationId === reservationId);
+    if (folio) folio.creditNote = creditNote.trim();
   }
 
   listGuestProfiles(): GuestProfile[] {
@@ -702,7 +819,7 @@ export class MockPmsRepository implements PmsRepository {
     if (flag === "blacklisted") guest.isBlacklisted = value;
   }
 
-  collectPayment(folioId: string, amount: number, method: PaymentMethod): void {
+  collectPayment(folioId: string, amount: number, method: PaymentMethod, reference?: string): void {
     const folio = folios.find((item) => item.id === folioId);
     if (!folio || amount <= 0) return;
 
@@ -714,10 +831,78 @@ export class MockPmsRepository implements PmsRepository {
       folioId,
       method,
       amount: appliedAmount,
+      reference: reference || undefined,
       createdAt: new Date().toISOString(),
     });
 
     folio.amountPaid += appliedAmount;
     folio.balanceDue = Math.max(folio.total - folio.amountPaid, 0);
+  }
+
+  listRoomTypes(): RoomType[] {
+    return [...roomTypes];
+  }
+
+  createRoomType(input: { name: string; baseRate: number; maxOccupancy: number }): RoomType {
+    const newType: RoomType = { id: makeId("rt"), ...input };
+    roomTypes.push(newType);
+    return newType;
+  }
+
+  updateRoomType(input: { roomTypeId: string; name: string; baseRate: number; maxOccupancy: number }): void {
+    const rt = roomTypes.find((t) => t.id === input.roomTypeId);
+    if (!rt) return;
+    rt.name = input.name;
+    rt.baseRate = input.baseRate;
+    rt.maxOccupancy = input.maxOccupancy;
+  }
+
+  deleteRoomType(roomTypeId: string): void {
+    const inUse = rooms.some((r) => r.roomTypeId === roomTypeId);
+    if (inUse) throw new Error("Cannot delete room type: one or more rooms still use this type.");
+    const idx = roomTypes.findIndex((t) => t.id === roomTypeId);
+    if (idx !== -1) roomTypes.splice(idx, 1);
+  }
+
+  createRoom(input: { roomNumber: string; roomTypeId: string; floorLabel?: string; bedType?: string; isSmoking?: boolean }): Room {
+    const roomType = roomTypes.find((t) => t.id === input.roomTypeId);
+    if (!roomType) throw new Error("Room type not found.");
+    const newRoom: Room = {
+      id: makeId("r"),
+      roomNumber: input.roomNumber,
+      roomTypeId: input.roomTypeId,
+      floorLabel: input.floorLabel,
+      bedType: input.bedType,
+      isSmoking: input.isSmoking ?? false,
+      status: "available",
+      isActive: true,
+    };
+    rooms.push(newRoom);
+    return newRoom;
+  }
+
+  updateRoom(input: { roomId: string; roomNumber: string; roomTypeId: string; floorLabel?: string; bedType?: string; isSmoking?: boolean }): void {
+    const room = rooms.find((r) => r.id === input.roomId);
+    if (!room) return;
+    room.roomNumber = input.roomNumber;
+    room.roomTypeId = input.roomTypeId;
+    room.floorLabel = input.floorLabel;
+    room.bedType = input.bedType;
+    room.isSmoking = input.isSmoking ?? false;
+  }
+
+  setRoomStatus(roomId: string, status: RoomStatus): void {
+    const room = rooms.find((r) => r.id === roomId);
+    if (!room) return;
+    room.status = status;
+  }
+
+  toggleRoomActive(roomId: string, isActive: boolean, reason?: string): void {
+    const room = rooms.find((r) => r.id === roomId);
+    if (!room) return;
+    if (!isActive && room.status === "occupied") throw new Error("Cannot put an occupied room out of service.");
+    room.isActive = isActive;
+    room.status = isActive ? "available" : "out_of_service";
+    room.outOfServiceReason = isActive ? undefined : reason;
   }
 }
